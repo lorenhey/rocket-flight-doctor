@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rocket Flight Doctor — Post-Flight Technical Autopsy & Telemetry Workbench</title>
+  <meta name="description" content="Interactive browser-based telemetry visualizer and forensic flight autopsy engine for experimental and high-power rocketry. Analyzes barometric/GPS altitudes, peak velocity, Mach transition, and recovery failures.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚀</text></svg>">
+
+  <!-- KaTeX for physical and aerodynamic equations -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js"></script>
+
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-icon">🚀</span>
+      <div>
+        <span class="brand-title">Rocket Flight Doctor</span>
+        <span class="brand-version">v2.0.0</span>
+      </div>
+    </div>
+
+    <div class="header-controls">
+      <div class="flight-selector-group">
+        <label for="flightSelect" class="selector-label">Flight Scenario:</label>
+        <select id="flightSelect" class="flight-select"></select>
+      </div>
+      <div class="btn-group">
+        <button id="btnExportJson" class="btn" title="Export complete flight telemetry and autopsy report to JSON">💾 Export JSON</button>
+        <button id="btnCopyVerdict" class="btn" title="Copy autopsy verdict to clipboard">📋 Copy Verdict</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="app-container">
+
+    <!-- Autopsy Verdict Banner -->
+    <section class="autopsy-banner">
+      <div class="flight-meta">
+        <h1 id="flightTitle" class="flight-title">Loading Flight...</h1>
+        <p id="flightDesc" class="flight-desc">Flight description...</p>
+        <div id="flightInfo" class="flight-info"></div>
+      </div>
+
+      <div class="verdict-box">
+        <div class="score-ring">
+          <div id="flightScoreVal" class="score-num">--</div>
+          <div class="score-label">Flight Health</div>
+        </div>
+        <div class="verdict-status">
+          <span id="verdictBadge" class="verdict-badge">ANALYZING</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Metric Cards Grid -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Apogee Altitude AGL</div>
+        <div class="kpi-value-row">
+          <div id="kpiAlt" class="kpi-value">-- m</div>
+        </div>
+        <div id="kpiAltSub" class="kpi-sub">Barometric MSL/AGL</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Max Vertical Velocity</div>
+        <div class="kpi-value-row">
+          <div id="kpiVel" class="kpi-value">-- m/s</div>
+        </div>
+        <div id="kpiVelSub" class="kpi-sub">Peak speed & Mach</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Max G-Force Load</div>
+        <div class="kpi-value-row">
+          <div id="kpiAcc" class="kpi-value">-- G</div>
+        </div>
+        <div id="kpiAccSub" class="kpi-sub">Axial IMU acceleration</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Boost Duration</div>
+        <div class="kpi-value-row">
+          <div id="kpiBurn" class="kpi-value">-- s</div>
+        </div>
+        <div id="kpiBurnSub" class="kpi-sub">Coast time to apogee</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Touchdown Velocity</div>
+        <div class="kpi-value-row">
+          <div id="kpiDescent" class="kpi-value">-- m/s</div>
+        </div>
+        <div id="kpiDescentSub" class="kpi-sub">Recovery descent rate</div>
+      </div>
+    </section>
+
+    <!-- Tab Navigation -->
+    <nav class="tab-navigation">
+      <button class="nav-tab active" data-tab="telemetry">📈 Synchronized Telemetry</button>
+      <button class="nav-tab" data-tab="trajectory">🏹 2D Trajectory Arc</button>
+      <button class="nav-tab" data-tab="gauges">🧭 Aerospace HUD Gauges</button>
+      <button class="nav-tab" data-tab="autopsy">🔍 Forensic Autopsy</button>
+      <button class="nav-tab" data-tab="events">⏱️ Event Chronology</button>
+      <button class="nav-tab" data-tab="cli">💻 Terminal CLI</button>
+    </nav>
+
+    <!-- Tab Panes -->
+
+    <!-- 1. Synchronized Telemetry HUD Pane -->
+    <div id="pane-telemetry" class="tab-pane active">
+      <div class="chart-box">
+        <div class="chart-header">
+          <div class="chart-title">📈 3-Tier Synchronized Flight Telemetry Time-Series</div>
+          <div class="chart-legend">
+            <span>🔵 Baro Altitude</span>
+            <span>🟠 GPS Altitude</span>
+            <span>🟢 Vertical Velocity</span>
+            <span>🔴 Axial Acceleration</span>
+            <span>⚪ OpenRocket Simulation</span>
+            <span>🟡 Mach 1 Boundary</span>
+          </div>
+        </div>
+        <canvas id="canvasTelemetry" class="chart-canvas" width="1200" height="420"></canvas>
+      </div>
+    </div>
+
+    <!-- 2. Trajectory Arc 2D Pane -->
+    <div id="pane-trajectory" class="tab-pane">
+      <div class="chart-box">
+        <div class="chart-header">
+          <div class="chart-title">🏹 Longitudinal Flight Trajectory & Recovery Transitions</div>
+          <div class="chart-legend">
+            <span>🔴 Powered Boost Phase</span>
+            <span>🔵 Unpowered Coast Phase</span>
+            <span>🟣 Drogue Chute Descent</span>
+            <span>🟢 Main Chute Terminal Descent</span>
+          </div>
+        </div>
+        <canvas id="canvasTrajectory" class="chart-canvas" width="1200" height="400"></canvas>
+      </div>
+    </div>
+
+    <!-- 3. Aerospace HUD Gauges Pane -->
+    <div id="pane-gauges" class="tab-pane">
+      <div class="chart-box">
+        <div class="chart-header">
+          <div class="chart-title">🧭 Flight Performance & Structural Limit Dials</div>
+          <div class="chart-legend">
+            <span>🟢 Safe Margin</span>
+            <span>🟡 Operational Warning</span>
+            <span>🔴 Structural Overload</span>
+          </div>
+        </div>
+        <canvas id="canvasGauges" class="chart-canvas" width="1200" height="360"></canvas>
+      </div>
+    </div>
+
+    <!-- 4. Forensic Autopsy Findings Pane -->
+    <div id="pane-autopsy" class="tab-pane">
+      <div class="chart-box">
+        <div class="chart-header">
+          <div class="chart-title">🔍 Forensic Diagnosis & Root Cause Analysis</div>
+        </div>
+        <div id="findingsList"></div>
+      </div>
+    </div>
+
+    <!-- 5. Event Chronology Table Pane -->
+    <div id="pane-events" class="tab-pane">
+      <div class="chart-box">
+        <div class="chart-header">
+          <div class="chart-title">⏱️ Key Flight Event Detection & Provenance</div>
+        </div>
+        <div class="event-table-container">
+          <table class="event-table">
+            <thead>
+              <tr>
+                <th>Flight Event</th>
+                <th>Timestamp (s)</th>
+                <th>Provenance</th>
+                <th>Physical Evidence / Detection Criteria</th>
+              </tr>
+            </thead>
+            <tbody id="eventsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. In-Browser CLI Terminal Pane -->
+    <div id="pane-cli" class="tab-pane">
+      <div class="cli-box">
+        <div class="cli-topbar">
+          <div class="cli-circle circle-red"></div>
+          <div class="cli-circle circle-yellow"></div>
+          <div class="cli-circle circle-green"></div>
+          <span class="cli-term-title">Rocket Flight Doctor Terminal Shell — Type &apos;help&apos; for commands</span>
+        </div>
+        <div id="cliTerminal"></div>
+      </div>
+    </div>
+
+    <!-- File Drop Zone -->
+    <div id="dropZone" class="drop-zone">
+      <input type="file" id="fileInput" accept=".csv,.json" style="display:none">
+      <div class="drop-icon">📥</div>
+      <div class="drop-text">Drop AltOS, OpenRocket, or Generic Flight Telemetry CSV here</div>
+      <div class="drop-sub">Parses time, barometric pressure/altitude, and accelerometry to produce an instant post-flight autopsy report directly in your browser.</div>
+    </div>
+
+    <!-- Mathematical & Aerodynamic Foundations -->
+    <section class="forensics-doc">
+      <h2 class="forensics-title">Mathematical & Aerodynamic Forensic Foundations</h2>
+      <p class="finding-desc">
+        Rocket Flight Doctor implements rigorous atmospheric physics and flight mechanics formulations according to aerospace standards:
+      </p>
+
+      <div class="equation-block">
+        <b>1. US Standard Atmosphere 1976 Barometric Altitude:</b>
+        $$h = \frac{T_0}{L_b} \left[ \left(\frac{P}{P_0}\right)^{-\frac{R^* L_b}{g_0 M}} - 1 \right]$$
+        Where $T_0 = 288.15\text{ K}$, $P_0 = 101325\text{ Pa}$, $L_b = -0.0065\text{ K/m}$, $g_0 = 9.80665\text{ m/s}^2$, $R^* = 8.31432\text{ J/(mol}\cdot\text{K)}$, and $M = 0.0289644\text{ kg/mol}$.
+      </div>
+
+      <div class="equation-block">
+        <b>2. Aerodynamic Drag Force & Dynamic Pressure:</b>
+        $$F_D = \frac{1}{2} \rho(h) v^2 C_D A = q \cdot C_D A, \qquad q = \frac{1}{2} \rho(h) v^2$$
+        High dynamic pressure ($q$) at deployment induces extreme mechanical shock, ripping parachute fabric and shearing shroud lines.
+      </div>
+
+      <div class="equation-block">
+        <b>3. Local Mach Number & Compressibility:</b>
+        $$M = \frac{v}{c_s(h)} = \frac{v}{\sqrt{\gamma R_{\text{spec}} T(h)}}$$
+        In the transonic regime ($0.8 < M < 1.2$), detachment of shock waves over static sensing ports produces anomalous barometric pressure dips.
+      </div>
+
+      <div class="equation-block">
+        <b>4. Parachute Terminal Descent Velocity:</b>
+        $$v_{\text{terminal}} = \sqrt{\frac{2 m g}{\rho(h) C_{D,\text{chute}} A_{\text{chute}}}}$$
+        Safe touchdown velocities for sport rocketry require $v_{\text{terminal}} \le 4.5 - 6.0\text{ m/s}$ to prevent airframe fracture upon ground contact.
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    Rocket Flight Doctor v2.0.0 &bull; Post-Flight Technical Autopsy & Telemetry Workbench &bull; Open Source under MIT License &bull; <a href="https://github.com/lorenhey/rocket-flight-doctor" target="_blank" rel="noopener">GitHub Repository</a>
+  </footer>
+
+  <!-- Scripts -->
+  <script src="js/rfd-physics.js"></script>
+  <script src="js/rfd-catalog.js"></script>
+  <script src="js/rfd-autopsy.js"></script>
+  <script src="js/rfd-plotter.js"></script>
+  <script src="js/rfd-cli.js"></script>
+  <script src="js/rfd-app.js"></script>
+</body>
+</html>

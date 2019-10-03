@@ -1,7 +1,7 @@
 [project]
 name = "rocket-flight-doctor"
-version = "0.1.0"
-description = "Add your description here"
+version = "2.0.0"
+description = "Post-Flight Technical Autopsy, Forensic Telemetry Analysis & Kinematics Workbench for Experimental Rocketry"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
