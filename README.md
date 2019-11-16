@@ -1,119 +1,103 @@
-# Rocket Flight Doctor (RFD) v2.0.0
+# rocket-flight-doctor
 
-[![Live Demo](https://img.shields.io/badge/GitHub%20Pages-Live%20Telemetry%20Workbench-38bdf8?style=for-the-badge&logo=github)](https://lorenhey.github.io/rocket-flight-doctor/)
-[![Tests](https://img.shields.io/badge/Tests-Passing%20100%25-brightgreen?style=for-the-badge)](https://github.com/lorenhey/rocket-flight-doctor/actions)
-[![Python](https://img.shields.io/badge/Python-3.12%2B-blue?style=for-the-badge&logo=python)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
+Post-flight technical autopsy and telemetry discrepancy analysis for sport and high-power rocketry flown with certified commercial motors.
 
-An interactive, browser-based flight telemetry visualizer, numerical kinematics engine, and technical root-cause autopsy system for experimental and high-power rocketry.
-
-Access the interactive zero-backend telemetry workbench directly in your browser:
-👉 **[https://lorenhey.github.io/rocket-flight-doctor/](https://lorenhey.github.io/rocket-flight-doctor/)**
+Live browser tool (static, zero backend, zero CDN dependencies):
+[https://lorenhey.github.io/rocket-flight-doctor/](https://lorenhey.github.io/rocket-flight-doctor/)
 
 ---
 
-## 🎯 What is Rocket Flight Doctor?
+## Problem and Scope
 
-When an experimental rocket flight does not reach its simulated apogee, shreds a parachute, or impacts the ground ballistically, amateur and collegiate rocketry teams often lack a structured forensic methodology to identify root causes.
+When a sport or high-power rocket departs from its OpenRocket prediction, deploys recovery early, or descends ballistically, inspecting raw altitude plots rarely separates measurement facts from causal hypotheses.
 
-**Rocket Flight Doctor** treats telemetry like an air-crash investigation:
-1. **Event Chronology**: Reconstructs exact physical milestones (Liftoff, Burnout, Apogee, Drogue Ejection, Main Deployment, Touchdown).
-2. **Discrepancy Analysis**: Compares actual sensor recordings (barometric altitude, GPS, axial accelerometer) against OpenRocket or RASAero simulations.
-3. **Forensic Findings Engine**: Evaluates evidence strength (`STRONG`, `MODERATE`, `INFERRED`) and generates compatible root-cause hypotheses (e.g., motor impulse deficit, aeroelastic fin flutter, premature delay grain burnout, static port transonic pressure spikes, or ballistic parachute failure).
+`rocket-flight-doctor` reconstructs a flight from recorded telemetry and compares it against reference simulation data to answer two questions:
 
----
+1. **Where did actual flight behavior diverge from prediction?**
+2. **Which physical hypotheses are compatible with the observed evidence?**
 
-## 🚀 Key Features in v2.0.0
+All reported quantities and findings explicitly separate provenance into `MEASURED`, `DERIVED`, `INFERRED`, `HYPOTHESIS`, and `UNKNOWN`.
 
-### 1. Zero-Backend Browser Telemetry Workbench
-- Runs 100% client-side in semantic HTML5, responsive CSS, KaTeX formulas, and HTML5 Canvas 2D.
-- Drag-and-drop CSV parser supporting **Altus Metrum (AltOS)**, **OpenRocket CSV export**, and generic flight logger files.
-- Generates instant post-flight autopsy reports and exports full telemetry audits to JSON.
-
-### 2. Multi-Panel Canvas 2D Visualizers
-- **3-Tier Synchronized Telemetry HUD**:
-  - **Altitude** $h(t)$: Barometric MSL/AGL vs. GPS altitude vs. OpenRocket simulated curve.
-  - **Vertical Velocity** $v(t)$: Derived numerical velocity ($dz/dt$) with Savitzky-Golay filtering + Mach 1 sound barrier reference.
-  - **Axial Acceleration** $a(t)$: High-G IMU sensor trace with launch transient and deployment shock pulses.
-  - Interactive crosshair tracking with floating telemetry HUD box on mouse hover.
-- **2D Trajectory Arc**: Longitudinal flight trajectory mapping altitude vs. flight phase (Boost in red, Coast in cyan, Drogue descent in purple, Main descent in green).
-- **Aerospace HUD Dials**: Circular needle gauges for Max G-force, Peak Mach number, Apogee Altitude, and Touchdown Descent Velocity.
-
-### 3. In-Browser CLI (`rfd:~$`)
-Embedded terminal shell with command autocomplete and history:
-- `help` — List available commands
-- `flights` — List all benchmark flight scenarios
-- `load <id>` — Load a flight into the telemetry engine
-- `autopsy` — Print detailed forensic root-cause findings
-- `events` — Display chronological event detection table
-- `telemetry` — Display numeric flight statistics
-- `physics` — Compute US Standard Atmosphere 1976 properties at apogee
-- `export` — Download JSON telemetry & diagnosis report
+This project is strictly limited to post-flight analysis of sport/model and high-power rocketry flights using commercial certified motors. It does not perform motor design, propellant formulation, or guidance/targeting.
 
 ---
 
-## 📐 Mathematical & Aerodynamic Foundations
+## Browser Telemetry Dossier (`index.html`)
 
-### 1. US Standard Atmosphere 1976 Barometric Altitude
-For flights within the troposphere ($h < 11,000\text{ m}$):
-$$h = \frac{T_0}{L_b} \left[ \left(\frac{P}{P_0}\right)^{-\frac{R^* L_b}{g_0 M}} - 1 \right]$$
-Where $T_0 = 288.15\text{ K}$, $P_0 = 101325\text{ Pa}$, $L_b = -0.0065\text{ K/m}$, $g_0 = 9.80665\text{ m/s}^2$, $R^* = 8.31432\text{ J/(mol}\cdot\text{K)}$, and $M = 0.0289644\text{ kg/mol}$.
+The static web interface runs entirely client-side using vanilla HTML, CSS, Canvas 2D, and native MathML (no external CDNs or build step):
 
-### 2. Aerodynamic Drag Force & Dynamic Pressure
-$$F_D = \frac{1}{2} \rho(h) v^2 C_D A = q \cdot C_D A, \qquad q = \frac{1}{2} \rho(h) v^2$$
-When recovery charges fire prematurely at high speed ($v > 30\text{ m/s}$), high dynamic pressure $q$ induces severe mechanical shock loads, resulting in shredded canopy cloth or sheared attachment hardware.
+- **Observed vs. Simulation Summary**: Vehicle snapshot and unified SI comparison table (`Observed`, `Simulation`, `Delta`, `Provenance`). Missing fields are reported as `UNKNOWN`.
+- **Synchronized 3-Tier Telemetry Strip-Chart**: Altitude AGL (barometric, GPS, and simulation reference), derived/measured vertical velocity with Mach 1 reference, and axial IMU acceleration with non-overlapping event markers and interactive cursor readout.
+- **Actual − Simulation Residuals**: Synchronized `Δh(t)` and `Δv(t)` plots with automatic ascent divergence onset detection.
+- **Forensic Findings & Event Chronology**: Separates observed facts from compatible hypotheses (`boost velocity deficit`, `coast aerodynamic drag excess`, `transonic static-port barometric Mach dip`, `early high-speed deployment shock`, `ballistic / impaired descent`, and `apogee discrepancy`).
+- **Local File Import**: Load AltOS, OpenRocket, or generic telemetry CSV/JSON files directly in the browser, optionally attach an OpenRocket CSV simulation for residual comparison, and export JSON or plain-text summaries.
+- **Appearance Toggle**: `System` / `Dark` / `Light` selector (defaults to `System` via `prefers-color-scheme`) using classic black-and-white themes.
 
-### 3. Mach Number & Compressibility
-$$M = \frac{v}{c_s(h)} = \frac{v}{\sqrt{\gamma R_{\text{spec}} T(h)}}$$
-In the transonic region ($0.8 < M < 1.2$), expansion shock detachment across static sensing ports creates localized vacuum spikes, falsely triggering premature barometric apogee detection.
+### Reference Datasets Included
 
-### 4. Parachute Terminal Descent Velocity
-$$v_{\text{terminal}} = \sqrt{\frac{2 m g}{\rho(h) C_{D,\text{chute}} A_{\text{chute}}}}$$
-Safe touchdown velocities require $v_{\text{terminal}} \le 4.5 - 6.0\text{ m/s}$. Terminal rates exceeding $35\text{ m/s}$ indicate complete parachute deployment failure ("lawn dart").
+Six physically integrated flight datasets are included to demonstrate normal and anomalous flight signatures:
 
----
-
-## 🔬 Benchmark Scenarios Included
-
-1. **`benchmark-nominal-dual-deploy`**: L-Class high-power rocket reaching 1845m ($M=0.82$), drogue at apogee, main at 250m, soft touchdown at $-5.5\text{ m/s}$. Verdict: `HEALTHY` (Score 100/100).
-2. **`pathology-early-ejection-high-speed`**: Short delay grain ignited 5.1s before apogee at $112\text{ m/s}$ ($q = 7200\text{ Pa}$), producing a $-18.8\text{ G}$ shock and shredded parachute. Verdict: `CRITICAL FAILURE` (Score 25/100).
-3. **`pathology-lawn-dart-no-deploy`**: Total ejection failure. Rocket reached 815m and plunged into ballistic free-fall impacting at $-125\text{ m/s}$. Verdict: `CATASTROPHIC FAILURE` (Score 0/100).
-4. **`pathology-motor-underburn`**: Reloadable solid motor delivered 23% lower total impulse due to nozzle throat erosion; burnout velocity was $57\text{ m/s}$ vs $87\text{ m/s}$ simulated. Verdict: `PROPULSION DEFICIT` (Score 65/100).
-5. **`pathology-baro-mach-dip`**: Transonic flight ($M=1.32$). Airframe static port suffered expansion wave detachment, causing a $+65\text{m}$ false barometric surge. Verdict: `TRANSONIC SENSOR ARTIFACT` (Score 55/100).
-6. **`pathology-high-coast-drag-fin-flutter`**: Aeroelastic fin flutter during coast induced +42% parasitic drag over OpenRocket predictions, collapsing apogee from 1195m to 885m. Verdict: `AERODYNAMIC DRAG EXCESS` (Score 62/100).
+1. `benchmark-nominal-dual-deploy` — 98 mm L-class dual-deploy flight matching simulation within ~1%.
+2. `pathology-early-ejection-high-speed` — Short delay charge firing while ascending at high speed, producing severe opening shock and shredded canopy descent.
+3. `pathology-lawn-dart-no-deploy` — Nominal ascent followed by complete ejection failure and ballistic ground impact.
+4. `pathology-motor-underburn` — -23% boost impulse deficit diverging immediately during powered ascent while coast deceleration matches simulation.
+5. `pathology-baro-mach-dip` — Supersonic flight showing a localized +75 m barometric static-port artifact near Mach 1 while GPS tracks the true trajectory.
+6. `pathology-high-coast-drag-fin-flutter` — Nominal boost followed by elevated coast deceleration isolating excess aerodynamic drag.
 
 ---
 
-## 🛠️ Local Python Development & CLI
+## Physical Formulations
 
-Install dependencies via [uv](https://github.com/astral-sh/uv):
+All calculations use SI units:
+
+- **US Standard Atmosphere 1976 (Troposphere, `h < 11 km`)**: Barometric altitude `h(P)`, ambient pressure `P(h)`, temperature `T(h)`, local speed of sound `c_s(h)`, and air density `ρ(h)`.
+- **Aerodynamic Drag & Dynamic Pressure**: `q = 0.5 * ρ(h) * v²`, `F_D = q * C_D * A`.
+- **Local Mach Number**: `M = |v| / sqrt(γ * R_spec * T(h))`.
+- **Parachute Terminal Velocity**: `v_t = sqrt(2 * m * g_0 / (ρ(h) * C_D,chute * A_chute))`.
+- **Numerical Kinematics**: Savitzky-Golay filtering and differentiation in Python (`scipy.signal.savgol_filter`), central-difference with moving-average smoothing in browser JS.
+
+---
+
+## Local Python Package, CLI, and Desktop GUI
+
+The repository also includes the Python package (`src/rocket_flight_doctor/`) with Pydantic models, Pandera DataFrame validation, parsers for OpenRocket CSV, AltOS CSV, and generic CSV, a Typer CLI, and an offline PySide6 / PyQtGraph desktop viewer.
+
+### Setup
+
+Install with [uv](https://github.com/astral-sh/uv) (requires Python 3.12+):
 
 ```bash
 git clone https://github.com/lorenhey/rocket-flight-doctor.git
 cd rocket-flight-doctor
-uv venv
-uv pip install -e ".[dev]"
+uv sync --dev
 ```
 
-Run test suite:
+### Usage
+
 ```bash
-pytest tests/ -v
+# Run synthetic flight diagnostic demo
+uv run rocket-flight-doctor demo
+
+# Inspect a local telemetry CSV file
+uv run rocket-flight-doctor inspect path/to/telemetry.csv
+
+# Launch the offline PySide6 / PyQtGraph desktop application
+uv run rocket-flight-doctor gui
 ```
 
-Run CLI tools:
+### Tests
+
 ```bash
-# Run synthetic flight demo and forensic autopsy
-rocket-flight-doctor demo
-
-# Inspect flight telemetry CSV
-rocket-flight-doctor inspect flight_data.csv
-
-# Launch desktop PySide6 GUI
-rocket-flight-doctor gui
+uv run pytest tests/ -v
 ```
 
 ---
 
-## 📄 License
+## Public Domain Dedication (CC0 1.0 Universal)
 
-MIT License &bull; Copyright &copy; 2026 Loren (`lorenhey`).
+All original source code, browser interface (`index.html`, `css/`, `js/`), Python modules (`src/`), tests (`tests/`), reference datasets, and documentation in this repository are dedicated to the public domain under **CC0 1.0 Universal (Public Domain Dedication)**.
+
+- Summary: [https://creativecommons.org/publicdomain/zero/1.0/](https://creativecommons.org/publicdomain/zero/1.0/)
+- Full legal text: [LICENSE](LICENSE)
+
+Third-party Python dependencies declared in `pyproject.toml` and locked in `uv.lock` (such as NumPy, SciPy, Pandas, Pydantic, Pandera, Pint, PySide6, PyQtGraph, Matplotlib, and Typer) are not vendored in this repository and remain subject to their respective upstream licenses.

@@ -1,8 +1,15 @@
 [project]
 name = "rocket-flight-doctor"
 version = "2.0.0"
-description = "Post-Flight Technical Autopsy, Forensic Telemetry Analysis & Kinematics Workbench for Experimental Rocketry"
+description = "Post-flight technical autopsy and telemetry discrepancy analysis for sport and high-power rocketry"
 readme = "README.md"
+license = { file = "LICENSE" }
+classifiers = [
+    "License :: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 requires-python = ">=3.12"
 dependencies = [
     "matplotlib>=3.11.2",
