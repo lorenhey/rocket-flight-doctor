@@ -1,209 +1,380 @@
 /**
- * Rocket Flight Doctor (RFD) Main App Controller v2.0.0
- * (c) 2026 Loren - MIT License
+ * Rocket Flight Doctor (RFD) Browser Application Controller
+ * Dedicated to the public domain under CC0 1.0 Universal.
  */
 
 (function () {
   'use strict';
 
+  const THEME_STORAGE_KEY = 'rfd-theme';
+
   let currentFlight = null;
   let currentAutopsy = null;
-  let cliInstance = null;
+  let currentHoverTime = null;
+  let themePreference = 'system'; // 'system' | 'dark' | 'light'
 
-  document.addEventListener('DOMContentLoaded', () => {
-    initApp();
-  });
+  const darkMediaQuery = window.matchMedia
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null;
+
+  document.addEventListener('DOMContentLoaded', initApp);
+
+  function getEffectiveIsDark() {
+    if (themePreference === 'dark') return true;
+    if (themePreference === 'light') return false;
+    return darkMediaQuery ? darkMediaQuery.matches : false;
+  }
+
+  function applyTheme(pref, persist) {
+    if (pref !== 'system' && pref !== 'dark' && pref !== 'light') pref = 'system';
+    themePreference = pref;
+    document.documentElement.dataset.theme = pref;
+
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, pref);
+      } catch (_) {
+        // Ignore storage errors in restricted contexts
+      }
+    }
+
+    document.querySelectorAll('[data-theme-option]').forEach(btn => {
+      const active = btn.dataset.themeOption === pref;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    renderAllCharts();
+  }
+
+  function initThemeControls() {
+    let saved = 'system';
+    try {
+      const stored = localStorage.getItem(THEME_STORAGE_KEY);
+      if (stored === 'system' || stored === 'dark' || stored === 'light') {
+        saved = stored;
+      }
+    } catch (_) {
+      saved = 'system';
+    }
+
+    document.querySelectorAll('[data-theme-option]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        applyTheme(btn.dataset.themeOption, true);
+      });
+    });
+
+    if (darkMediaQuery && darkMediaQuery.addEventListener) {
+      darkMediaQuery.addEventListener('change', () => {
+        if (themePreference === 'system') renderAllCharts();
+      });
+    }
+
+    applyTheme(saved, false);
+  }
+
+  function setStatus(message, isError) {
+    const el = document.getElementById('statusNotice');
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('is-error', Boolean(isError));
+    el.hidden = !message;
+  }
+
+  function getPlotOptions() {
+    return {
+      isDark: getEffectiveIsDark(),
+      hoverTime: currentHoverTime,
+      showBaro: isChecked('optShowBaro', true),
+      showGps: isChecked('optShowGps', true),
+      showSim: isChecked('optShowSim', true),
+      showEvents: isChecked('optShowEvents', true),
+      showMach: isChecked('optShowMach', true)
+    };
+  }
+
+  function isChecked(id, fallback) {
+    const el = document.getElementById(id);
+    return el ? el.checked : fallback;
+  }
 
   function initApp() {
-    // Populate Flight Selector
+    initThemeControls();
+
+    // Populate reference flights
     const select = document.getElementById('flightSelect');
     if (select && window.RFDCatalog) {
       select.innerHTML = '';
-      const list = window.RFDCatalog.getAllFlights();
-      list.forEach(f => {
+      window.RFDCatalog.getAllFlights().forEach(f => {
         const opt = document.createElement('option');
         opt.value = f.id;
-        opt.textContent = `${f.category === 'PATHOLOGY' ? '⚠️ ' : '🚀 '} ${f.name}`;
+        opt.textContent = `[${f.category}] ${f.name}`;
         select.appendChild(opt);
       });
 
-      select.addEventListener('change', (e) => {
-        loadFlight(e.target.value);
+      select.addEventListener('change', e => {
+        loadFlightById(e.target.value);
       });
     }
 
-    // Initialize CLI Terminal
-    const termElem = document.getElementById('cliTerminal');
-    if (termElem && window.RFDCLI) {
-      cliInstance = new window.RFDCLI.CLI(termElem, (action, data) => {
-        if (action === 'load') {
-          currentFlight = data;
-          if (select) select.value = data.id;
-          updateUI();
-        } else if (action === 'export') {
-          handleExport('json', data.flight);
-        }
-      });
-    }
-
-    // Tab Navigation
-    const tabs = document.querySelectorAll('.nav-tab');
-    tabs.forEach(tab => {
-      tab.addEventListener('click', () => {
-        const target = tab.dataset.tab;
-        switchTab(target);
-      });
+    // Plot series toggles
+    ['optShowBaro', 'optShowGps', 'optShowSim', 'optShowEvents', 'optShowMach'].forEach(id => {
+      const cb = document.getElementById(id);
+      if (cb) cb.addEventListener('change', renderAllCharts);
     });
 
-    // File Drag & Drop
-    initFileDrop();
+    // File imports (telemetry + optional simulation)
+    initFileControls();
 
-    // Export & Action buttons
+    // Export actions
     const btnExportJson = document.getElementById('btnExportJson');
-    if (btnExportJson) btnExportJson.addEventListener('click', () => handleExport('json', currentFlight));
-
-    const btnCopyVerdict = document.getElementById('btnCopyVerdict');
-    if (btnCopyVerdict) btnCopyVerdict.addEventListener('click', copyVerdictToClipboard);
-
-    // Interactive Hover Tracking on Telemetry Canvas
-    const telCanvas = document.getElementById('canvasTelemetry');
-    if (telCanvas) {
-      telCanvas.addEventListener('mousemove', (e) => {
-        if (!currentFlight || !window.RFDPlotter) return;
-        const rect = telCanvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const padL = 65;
-        const padR = 30;
-        const plotW = rect.width - padL - padR;
-
-        if (x >= padL && x <= padL + plotW) {
-          const times = currentFlight.actual.time_s;
-          const tMin = times[0];
-          const tMax = times[times.length - 1];
-          const hoverTime = tMin + ((x - padL) / plotW) * (tMax - tMin);
-          window.RFDPlotter.drawTelemetryTimeline(telCanvas, currentFlight, currentAutopsy, hoverTime);
-        }
-      });
-
-      telCanvas.addEventListener('mouseleave', () => {
-        if (currentFlight && window.RFDPlotter) {
-          window.RFDPlotter.drawTelemetryTimeline(telCanvas, currentFlight, currentAutopsy, null);
-        }
-      });
+    if (btnExportJson) {
+      btnExportJson.addEventListener('click', () => exportReportJson(currentFlight, currentAutopsy));
+    }
+    const btnCopySummary = document.getElementById('btnCopySummary');
+    if (btnCopySummary) {
+      btnCopySummary.addEventListener('click', copySummaryToClipboard);
     }
 
-    // Initial Load: First benchmark flight
+    // Linked hover cursor across both telemetry and residuals canvases
+    bindSynchronizedHover('canvasTelemetry');
+    bindSynchronizedHover('canvasResiduals');
+
+    // Initial load
     if (window.RFDCatalog) {
-      loadFlight('benchmark-nominal-dual-deploy');
+      loadFlightById('benchmark-nominal-dual-deploy');
     }
 
-    // Window Resize Handler
-    window.addEventListener('resize', debounce(() => {
-      renderAllCharts();
-    }, 150));
+    window.addEventListener('resize', debounce(renderAllCharts, 150));
   }
 
-  function switchTab(tabId) {
-    document.querySelectorAll('.nav-tab').forEach(t => {
-      t.classList.toggle('active', t.dataset.tab === tabId);
+  function bindSynchronizedHover(canvasId) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+
+    canvas.addEventListener('mousemove', e => {
+      if (!currentFlight || !window.RFDPlotter) return;
+      const bounds = window.RFDPlotter.getTimeBounds(currentFlight);
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const plotW = rect.width - bounds.padL - bounds.padR;
+
+      if (plotW > 0 && x >= bounds.padL && x <= bounds.padL + plotW) {
+        currentHoverTime = bounds.tMin + ((x - bounds.padL) / plotW) * (bounds.tMax - bounds.tMin);
+        renderAllCharts();
+      }
     });
-    document.querySelectorAll('.tab-pane').forEach(p => {
-      p.classList.toggle('active', p.id === `pane-${tabId}`);
+
+    canvas.addEventListener('mouseleave', () => {
+      if (currentHoverTime !== null) {
+        currentHoverTime = null;
+        renderAllCharts();
+        updateCursorReadout(null);
+      }
     });
-    renderAllCharts();
   }
 
-  function loadFlight(id) {
+  function loadFlightById(id) {
     if (!window.RFDCatalog) return;
-    currentFlight = window.RFDCatalog.getFlightById(id);
+    currentFlight = cloneFlight(window.RFDCatalog.getFlightById(id));
+    currentHoverTime = null;
+    setStatus('', false);
+    updateSimClearButton();
     updateUI();
   }
 
+  function cloneFlight(flight) {
+    return JSON.parse(JSON.stringify(flight));
+  }
+
+  function updateSimClearButton() {
+    const btn = document.getElementById('btnClearSim');
+    if (btn) {
+      btn.disabled = !(currentFlight && currentFlight.sim);
+    }
+  }
+
   function updateUI() {
-    if (!currentFlight) return;
+    if (!currentFlight || !window.RFDAutopsy) return;
 
-    // Run Autopsy
-    if (window.RFDAutopsy) {
-      currentAutopsy = window.RFDAutopsy.analyzeFlight(currentFlight);
+    currentAutopsy = window.RFDAutopsy.analyzeFlight(currentFlight);
+
+    // Header
+    setText('flightTitle', currentFlight.name);
+    setText('flightDesc', currentFlight.description || 'No description provided.');
+
+    const statusEl = document.getElementById('flightStatusStamp');
+    if (statusEl) {
+      statusEl.textContent = currentAutopsy.status;
+      statusEl.dataset.severity = statusToSeverityAttr(currentAutopsy.status);
     }
 
-    if (cliInstance) {
-      cliInstance.setFlight(currentFlight, currentAutopsy);
-    }
+    renderVehicleMetadata(currentFlight, currentAutopsy.metrics);
+    renderSummaryTable(currentAutopsy.metrics, currentAutopsy.simMetrics);
+    renderDivergenceLine(currentAutopsy.residuals, currentAutopsy.simMetrics);
+    renderFindings(currentAutopsy.findings);
+    renderEventTable(currentAutopsy.events);
+    renderAtmosphereTable(currentAutopsy.atmosphere, currentAutopsy.metrics);
+    updateSimClearButton();
 
-    // Update Header Metadata
-    const titleEl = document.getElementById('flightTitle');
-    if (titleEl) titleEl.textContent = currentFlight.name;
-
-    const descEl = document.getElementById('flightDesc');
-    if (descEl) descEl.textContent = currentFlight.description;
-
-    const infoEl = document.getElementById('flightInfo');
-    if (infoEl) {
-      const meta = currentFlight.metadata || {};
-      infoEl.innerHTML = `
-        <span>🚀 <b>Vehicle:</b> ${currentFlight.rocket || 'Experimental'}</span>
-        <span>🔥 <b>Motor:</b> ${currentFlight.motor || 'Solid'}</span>
-        <span>⚖️ <b>Mass:</b> Liftoff ${meta.liftoff_mass_kg || '-'} kg (Dry ${meta.dry_mass_kg || '-'} kg)</span>
-        <span>📏 <b>Airframe:</b> Ø ${((meta.diameter_m || 0) * 1000).toFixed(0)} mm &times; ${meta.length_m || '-'} m</span>
-      `;
-    }
-
-    // Update Autopsy Verdict Banner
-    if (currentAutopsy) {
-      const badge = document.getElementById('verdictBadge');
-      if (badge) {
-        badge.textContent = currentAutopsy.verdict;
-        let col = '#10b981';
-        if (currentAutopsy.verdict.includes('CATASTROPHIC')) col = '#ef4444';
-        else if (currentAutopsy.verdict.includes('CRITICAL')) col = '#f43f5e';
-        else if (currentAutopsy.verdict.includes('ANOMALOUS')) col = '#f59e0b';
-
-        badge.style.backgroundColor = col + '25';
-        badge.style.borderColor = col;
-        badge.style.color = col;
-      }
-
-      const scoreEl = document.getElementById('flightScoreVal');
-      if (scoreEl) {
-        scoreEl.textContent = currentAutopsy.healthScore;
-        let col = '#10b981';
-        if (currentAutopsy.healthScore < 50) col = '#ef4444';
-        else if (currentAutopsy.healthScore < 85) col = '#f59e0b';
-        scoreEl.style.color = col;
-      }
-
-      // KPI Metric Cards
-      const m = currentAutopsy.metrics;
-      setVal('kpiAlt', `${m.maxAltBaro} m`);
-      setVal('kpiAltSub', `GPS: ${m.maxAltGps} m (Δ ${Math.abs(m.maxAltBaro - m.maxAltGps).toFixed(1)}m)`);
-      setVal('kpiVel', `${m.maxVelocity} m/s`);
-      setVal('kpiVelSub', `Mach ${m.maxMach} (q: ${m.maxDynamicPressurePa} Pa)`);
-      setVal('kpiAcc', `${m.maxGForce} G`);
-      setVal('kpiAccSub', `Peak accel ${(m.maxGForce * 9.81).toFixed(0)} m/s²`);
-      setVal('kpiBurn', `${m.boostDuration} s`);
-      setVal('kpiBurnSub', `Coast duration: ${m.coastDuration} s`);
-      setVal('kpiDescent', `${m.terminalDescentRate} m/s`);
-      setVal('kpiDescentSub', m.terminalDescentRate > 25 ? '⚠️ High impact velocity' : '✓ Safe recovery descent');
-
-      // Render Findings List
-      renderFindings(currentAutopsy.findings);
-
-      // Render Chronological Event Table
-      renderEventTable(currentAutopsy.events);
-    }
-
-    // Render Canvas Charts
     renderAllCharts();
+    updateCursorReadout(null);
+  }
 
-    // Trigger KaTeX typesetting
-    if (window.renderMathInElement) {
-      window.renderMathInElement(document.body, {
-        delimiters: [
-          { left: '$$', right: '$$', display: true },
-          { left: '$', right: '$', display: false }
-        ]
-      });
+  function statusToSeverityAttr(status) {
+    if (status.includes('CRITICAL')) return 'critical';
+    if (status.includes('MAJOR') || status.includes('ANOMALY')) return 'anomaly';
+    if (status.includes('MINOR')) return 'minor';
+    return 'nominal';
+  }
+
+  function renderVehicleMetadata(flight, metrics) {
+    const tbody = document.getElementById('vehicleMetaBody');
+    if (!tbody) return;
+    const m = flight.metadata || {};
+
+    const massStr = (m.liftoff_mass_kg != null || m.dry_mass_kg != null)
+      ? `${m.liftoff_mass_kg != null ? m.liftoff_mass_kg.toFixed(2) + ' kg liftoff' : 'UNKNOWN liftoff'} / ${m.dry_mass_kg != null ? m.dry_mass_kg.toFixed(2) + ' kg dry' : 'UNKNOWN dry'}`
+      : 'UNKNOWN';
+
+    const airframeStr = (m.diameter_m != null && m.length_m != null)
+      ? `Ø ${(m.diameter_m * 1000).toFixed(0)} mm × ${m.length_m.toFixed(2)} m`
+      : 'UNKNOWN';
+
+    const samplingStr = metrics.sampleRateHz != null
+      ? `${metrics.sampleCount} samples (${metrics.sampleRateHz} Hz median)`
+      : `${metrics.sampleCount} samples`;
+
+    const rows = [
+      ['Vehicle', flight.rocket || 'UNKNOWN', 'Motor', flight.motor || 'UNKNOWN'],
+      ['Mass', massStr, 'Airframe', airframeStr],
+      ['Recovery', m.recovery || 'UNKNOWN', 'Telemetry Stream', samplingStr]
+    ];
+
+    tbody.innerHTML = rows.map(r => `
+      <tr>
+        <th>${escapeHtml(r[0])}</th>
+        <td>${escapeHtml(r[1])}</td>
+        <th>${escapeHtml(r[2])}</th>
+        <td>${escapeHtml(r[3])}</td>
+      </tr>
+    `).join('');
+  }
+
+  function fmtVal(val, unit, decimals) {
+    if (val === null || val === undefined || Number.isNaN(val)) return 'UNKNOWN';
+    const num = decimals !== undefined ? Number(val).toFixed(decimals) : String(val);
+    return unit ? `${num} ${unit}` : num;
+  }
+
+  function fmtDelta(actVal, simVal, unit, decimals) {
+    if (actVal == null || simVal == null || Number.isNaN(actVal) || Number.isNaN(simVal)) {
+      return '—';
+    }
+    const diff = actVal - simVal;
+    const sign = diff > 0 ? '+' : '';
+    const dStr = `${sign}${diff.toFixed(decimals !== undefined ? decimals : 1)}`;
+    if (Math.abs(simVal) > 1e-6) {
+      const pct = (diff / simVal) * 100;
+      const pSign = pct > 0 ? '+' : '';
+      return `${dStr}${unit ? ' ' + unit : ''} (${pSign}${pct.toFixed(1)}%)`;
+    }
+    return unit ? `${dStr} ${unit}` : dStr;
+  }
+
+  function renderSummaryTable(m, sim) {
+    const tbody = document.getElementById('summaryTableBody');
+    if (!tbody) return;
+
+    const rows = [
+      {
+        label: 'Apogee Altitude (Barometric)',
+        obs: fmtVal(m.maxAltBaro, 'm AGL', 1),
+        ref: sim ? fmtVal(sim.maxAlt, 'm AGL', 1) : 'UNKNOWN',
+        delta: sim ? fmtDelta(m.maxAltBaro, sim.maxAlt, 'm', 1) : '—',
+        prov: 'MEASURED'
+      },
+      {
+        label: 'Apogee Altitude (GPS)',
+        obs: m.maxAltGps !== null ? fmtVal(m.maxAltGps, 'm AGL', 1) : 'UNKNOWN',
+        ref: sim ? fmtVal(sim.maxAlt, 'm AGL', 1) : 'UNKNOWN',
+        delta: (m.maxAltGps !== null && sim) ? fmtDelta(m.maxAltGps, sim.maxAlt, 'm', 1) : '—',
+        prov: m.maxAltGps !== null ? 'MEASURED' : 'UNKNOWN'
+      },
+      {
+        label: 'Max Vertical Velocity',
+        obs: fmtVal(m.maxVelocity, 'm/s', 1),
+        ref: sim ? fmtVal(sim.maxVelocity, 'm/s', 1) : 'UNKNOWN',
+        delta: sim ? fmtDelta(m.maxVelocity, sim.maxVelocity, 'm/s', 1) : '—',
+        prov: m.velProvenance || 'DERIVED'
+      },
+      {
+        label: 'Peak Local Mach Number',
+        obs: `M ${m.maxMach.toFixed(2)}`,
+        ref: sim ? `M ${sim.maxMach.toFixed(2)}` : 'UNKNOWN',
+        delta: sim ? fmtDelta(m.maxMach, sim.maxMach, '', 2) : '—',
+        prov: 'DERIVED'
+      },
+      {
+        label: 'Peak Axial Acceleration (IMU-Z)',
+        obs: `${m.maxGForce.toFixed(1)} G (${m.maxAccelMS2.toFixed(1)} m/s²)`,
+        ref: sim && sim.maxGForce !== null ? `${sim.maxGForce.toFixed(1)} G` : 'UNKNOWN',
+        delta: sim && sim.maxGForce !== null ? fmtDelta(m.maxGForce, sim.maxGForce, 'G', 1) : '—',
+        prov: m.accProvenance || 'MEASURED'
+      },
+      {
+        label: 'Peak Dynamic Pressure (q)',
+        obs: fmtVal(m.maxDynamicPressurePa, 'Pa', 0),
+        ref: sim ? fmtVal(sim.maxDynamicPressurePa, 'Pa', 0) : 'UNKNOWN',
+        delta: sim ? fmtDelta(m.maxDynamicPressurePa, sim.maxDynamicPressurePa, 'Pa', 0) : '—',
+        prov: 'DERIVED'
+      },
+      {
+        label: 'Boost Burn Duration',
+        obs: fmtVal(m.boostDuration, 's', 2),
+        ref: sim ? fmtVal(sim.boostDuration, 's', 2) : 'UNKNOWN',
+        delta: sim ? fmtDelta(m.boostDuration, sim.boostDuration, 's', 2) : '—',
+        prov: 'INFERRED'
+      },
+      {
+        label: 'Coast Duration to Apogee',
+        obs: fmtVal(m.coastDuration, 's', 2),
+        ref: sim ? fmtVal(sim.coastDuration, 's', 2) : 'UNKNOWN',
+        delta: sim ? fmtDelta(m.coastDuration, sim.coastDuration, 's', 2) : '—',
+        prov: 'INFERRED'
+      },
+      {
+        label: 'Terminal Descent Velocity',
+        obs: fmtVal(m.terminalDescentRate, 'm/s', 1),
+        ref: sim && sim.terminalDescentRate !== null ? fmtVal(sim.terminalDescentRate, 'm/s', 1) : 'UNKNOWN',
+        delta: sim && sim.terminalDescentRate !== null ? fmtDelta(m.terminalDescentRate, sim.terminalDescentRate, 'm/s', 1) : '—',
+        prov: 'DERIVED'
+      }
+    ];
+
+    tbody.innerHTML = rows.map(r => `
+      <tr>
+        <td>${escapeHtml(r.label)}</td>
+        <td class="num">${escapeHtml(r.obs)}</td>
+        <td class="num">${escapeHtml(r.ref)}</td>
+        <td class="num">${escapeHtml(r.delta)}</td>
+        <td class="mono">${escapeHtml(r.prov)}</td>
+      </tr>
+    `).join('');
+  }
+
+  function renderDivergenceLine(residuals, simMetrics) {
+    const el = document.getElementById('divergenceSummary');
+    if (!el) return;
+    if (!simMetrics || !residuals) {
+      el.textContent = 'UNKNOWN: No simulation curve loaded for residual comparison.';
+      return;
+    }
+    const dhThr = residuals.dhThreshold || 25;
+    if (residuals.divergenceTimeS !== null) {
+      el.textContent = `INFERRED: Sustained trajectory divergence from simulation begins at t = ${residuals.divergenceTimeS.toFixed(1)} s (threshold: |Δv| > 8 m/s or |Δh| > ${dhThr} m during ascent).`;
+    } else {
+      el.textContent = `INFERRED: Ascent trajectory tracked simulation within residual threshold (|Δv| <= 8 m/s and |Δh| <= ${dhThr} m) through apogee.`;
     }
   }
 
@@ -211,55 +382,29 @@
     const container = document.getElementById('findingsList');
     if (!container) return;
 
-    if (!findings || findings.length === 0) {
-      container.innerHTML = `
-        <div class="finding-card optimal">
-          <div class="finding-header">
-            <span class="finding-title text-emerald">✓ PERFECT FLIGHT PROFILE</span>
-            <span class="finding-badge badge-pass">NOMINAL</span>
+    container.innerHTML = findings.map((f, idx) => {
+      const windowStr = f.timeWindow
+        ? `t = ${f.timeWindow[0].toFixed(1)}–${f.timeWindow[1].toFixed(1)} s`
+        : 'full flight';
+      const sevAttr = f.severity.toLowerCase();
+      const hypItems = (f.hypotheses || []).map(h => `<li>${escapeHtml(h)}</li>`).join('');
+
+      return `
+        <article class="finding-item" data-severity="${sevAttr}">
+          <div class="finding-head">
+            <h3 class="finding-title">${idx + 1}. [${escapeHtml(f.category)}] ${escapeHtml(f.title)}</h3>
+            <span class="finding-meta mono">${escapeHtml(f.severity)} | EVIDENCE: ${escapeHtml(f.evidenceStrength)} | ${escapeHtml(windowStr)}</span>
           </div>
-          <p class="finding-desc">All trajectory metrics, peak altitude, burnout velocity, and dual deployment recovery timings operated within design tolerance.</p>
-        </div>
+          <p class="finding-fact"><strong>${escapeHtml(f.classification)}:</strong> ${escapeHtml(f.observedFact)}</p>
+          ${hypItems ? `
+            <div class="finding-hypotheses">
+              <div class="hyp-label"><strong>HYPOTHESIS</strong> — Compatible physical explanations:</div>
+              <ul>${hypItems}</ul>
+            </div>
+          ` : ''}
+        </article>
       `;
-    } else {
-      container.innerHTML = findings.map(f => {
-        let badgeClass = 'badge-info';
-        let cardClass = 'moderate';
-        if (f.severity === 'CRITICAL') {
-          badgeClass = 'badge-fail';
-          cardClass = 'critical';
-        } else if (f.severity === 'MAJOR') {
-          badgeClass = 'badge-warn';
-          cardClass = 'major';
-        } else if (f.severity === 'INFO') {
-          badgeClass = 'badge-pass';
-          cardClass = 'optimal';
-        }
-
-        let causesHtml = '';
-        if (f.rootCauses && f.rootCauses.length > 0) {
-          causesHtml = `
-            <div class="root-causes-box">
-              <span class="root-cause-header">Compatible Root Cause Hypotheses:</span>
-              <ul class="root-cause-list">
-                ${f.rootCauses.map(rc => `<li>${rc}</li>`).join('')}
-              </ul>
-            </div>
-          `;
-        }
-
-        return `
-          <div class="finding-card ${cardClass}">
-            <div class="finding-header">
-              <span class="finding-title">[${f.category}] ${f.title}</span>
-              <span class="finding-badge ${badgeClass}">${f.severity}</span>
-            </div>
-            <p class="finding-desc">${f.description}</p>
-            ${causesHtml}
-          </div>
-        `;
-      }).join('');
-    }
+    }).join('');
   }
 
   function renderEventTable(events) {
@@ -268,211 +413,401 @@
 
     tbody.innerHTML = events.map(e => `
       <tr>
-        <td><b>${e.name}</b></td>
-        <td><code>${e.time_s.toFixed(2)} s</code></td>
-        <td><span class="provenance-badge">${e.provenance}</span></td>
-        <td>${e.description}</td>
+        <td>${escapeHtml(e.name)}</td>
+        <td class="num">${e.time_s.toFixed(2)}</td>
+        <td class="num">${e.altitude_m != null ? e.altitude_m.toFixed(1) : 'UNKNOWN'}</td>
+        <td class="mono">${escapeHtml(e.provenance)}</td>
+        <td>${escapeHtml(e.description)}</td>
+      </tr>
+    `).join('');
+  }
+
+  function renderAtmosphereTable(atm, metrics) {
+    const tbody = document.getElementById('atmosphereTableBody');
+    if (!tbody || !atm) return;
+
+    const rows = [
+      ['Reference Apogee Altitude', `${atm.altitudeM.toFixed(1)} m AGL`, 'MEASURED'],
+      ['Standard Ambient Pressure (ISA 1976)', `${atm.pressureHpa.toFixed(1)} hPa (${atm.pressurePa} Pa)`, 'DERIVED'],
+      ['Standard Ambient Temperature', `${atm.tempC.toFixed(2)} °C (${atm.tempK.toFixed(2)} K)`, 'DERIVED'],
+      ['Local Speed of Sound at Apogee', `${atm.speedOfSoundMS.toFixed(1)} m/s`, 'DERIVED'],
+      ['Standard Air Density (ρ)', `${atm.densityKgM3.toFixed(4)} kg/m³ (${atm.densityRelPct.toFixed(1)}% sea level)`, 'DERIVED'],
+      ['Peak Dynamic Pressure (q at max velocity)', `${metrics.maxDynamicPressurePa} Pa (at ${metrics.maxVelocityAlt.toFixed(0)} m AGL)`, 'DERIVED']
+    ];
+
+    tbody.innerHTML = rows.map(r => `
+      <tr>
+        <td>${escapeHtml(r[0])}</td>
+        <td class="num">${escapeHtml(r[1])}</td>
+        <td class="mono">${escapeHtml(r[2])}</td>
       </tr>
     `).join('');
   }
 
   function renderAllCharts() {
     if (!currentFlight || !window.RFDPlotter) return;
+    const opts = getPlotOptions();
 
     const telCanvas = document.getElementById('canvasTelemetry');
-    if (telCanvas) window.RFDPlotter.drawTelemetryTimeline(telCanvas, currentFlight, currentAutopsy, null);
+    const sample = telCanvas
+      ? window.RFDPlotter.drawTelemetryTimeline(telCanvas, currentFlight, currentAutopsy, opts)
+      : null;
 
-    const trajCanvas = document.getElementById('canvasTrajectory');
-    if (trajCanvas) window.RFDPlotter.drawTrajectoryProfile(trajCanvas, currentFlight, currentAutopsy);
+    const resCanvas = document.getElementById('canvasResiduals');
+    if (resCanvas) {
+      window.RFDPlotter.drawResidualsPlot(resCanvas, currentFlight, currentAutopsy, opts);
+    }
 
-    const gaugeCanvas = document.getElementById('canvasGauges');
-    if (gaugeCanvas && currentAutopsy) window.RFDPlotter.drawGauges(gaugeCanvas, currentAutopsy.metrics, currentAutopsy);
+    updateCursorReadout(sample);
   }
 
-  function setVal(id, text) {
-    const el = document.getElementById(id);
-    if (el) el.textContent = text;
+  function updateCursorReadout(sample) {
+    const el = document.getElementById('cursorReadout');
+    if (!el) return;
+    if (!sample) {
+      el.textContent = 'Cursor: move pointer over telemetry or residual plot to inspect synchronized samples.';
+      return;
+    }
+
+    const parts = [
+      `t = ${sample.time_s.toFixed(2)} s`,
+      `h_baro = ${sample.altBaro !== null ? sample.altBaro.toFixed(1) + ' m' : 'UNKNOWN'}`
+    ];
+    if (sample.altSim !== null) {
+      const sign = sample.dh >= 0 ? '+' : '';
+      parts.push(`h_sim = ${sample.altSim.toFixed(1)} m (Δh = ${sign}${sample.dh.toFixed(1)} m)`);
+    }
+    if (sample.altGps !== null) {
+      parts.push(`h_gps = ${sample.altGps.toFixed(1)} m`);
+    }
+    parts.push(`v_z = ${sample.vel !== null ? sample.vel.toFixed(1) + ' m/s' : 'UNKNOWN'}`);
+    if (sample.dv !== null) {
+      const sign = sample.dv >= 0 ? '+' : '';
+      parts.push(`Δv = ${sign}${sample.dv.toFixed(1)} m/s`);
+    }
+    parts.push(`a_z = ${sample.acc !== null ? sample.acc.toFixed(1) + ' m/s²' : 'UNKNOWN'}`);
+    if (sample.mach !== null) {
+      parts.push(`M ≈ ${sample.mach.toFixed(2)}`);
+    }
+
+    el.textContent = parts.join('  |  ');
   }
 
-  function handleExport(format, flight) {
+  function exportReportJson(flight, autopsy) {
     if (!flight) return;
-    let dataStr = '';
-    const filename = `RFD_${flight.id}_${Date.now()}.json`;
-
-    const exportObj = {
+    const filename = `rfd_${flight.id}_${Date.now()}.json`;
+    const payload = {
+      schema: 'rocket-flight-doctor/report-v2',
+      license: 'CC0-1.0',
       flight,
-      autopsy_report: currentAutopsy,
-      generator: 'Rocket Flight Doctor v2.0.0 (https://lorenhey.github.io/rocket-flight-doctor/)'
+      autopsy_report: autopsy
     };
-
-    dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportObj, null, 2));
-
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', filename);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus(`Exported ${filename}.`, false);
   }
 
-  function copyVerdictToClipboard() {
+  function copySummaryToClipboard() {
     if (!currentFlight || !currentAutopsy) return;
-    const text = `Rocket Flight Doctor (RFD) Autopsy Summary:
-Vehicle: ${currentFlight.name} (${currentFlight.motor})
-Overall Health: ${currentAutopsy.verdict} (Score: ${currentAutopsy.healthScore}/100)
-Max Altitude (Baro): ${currentAutopsy.metrics.maxAltBaro} m AGL
-Max Velocity: ${currentAutopsy.metrics.maxVelocity} m/s (Mach ${currentAutopsy.metrics.maxMach})
-Max Acceleration: ${currentAutopsy.metrics.maxGForce} G
-Terminal Descent Rate: ${currentAutopsy.metrics.terminalDescentRate} m/s
-Key Findings:
-${currentAutopsy.findings.map(f => `- [${f.severity}] ${f.title}: ${f.description}`).join('\n')}
-`;
-    navigator.clipboard.writeText(text).then(() => {
-      alert('Flight autopsy summary copied to clipboard!');
-    }).catch(() => {
-      prompt('Copy autopsy manually:', text);
+    const m = currentAutopsy.metrics;
+    const sim = currentAutopsy.simMetrics;
+    const lines = [
+      `ROCKET FLIGHT DOCTOR — POST-FLIGHT AUTOPSY SUMMARY`,
+      `Dataset: ${currentFlight.name}`,
+      `Status: ${currentAutopsy.status}`,
+      `Vehicle: ${currentFlight.rocket || 'UNKNOWN'} | Motor: ${currentFlight.motor || 'UNKNOWN'}`,
+      ``,
+      `METRICS`,
+      `- Apogee (Baro, MEASURED): ${m.maxAltBaro} m AGL${sim ? ` (Sim: ${sim.maxAlt} m)` : ''}`,
+      `- Apogee (GPS, MEASURED): ${m.maxAltGps !== null ? m.maxAltGps + ' m AGL' : 'UNKNOWN'}`,
+      `- Max Vertical Velocity (${m.velProvenance}): ${m.maxVelocity} m/s (Mach ${m.maxMach})`,
+      `- Peak Axial Acceleration (${m.accProvenance}): ${m.maxGForce} G (${m.maxAccelMS2} m/s²)`,
+      `- Boost / Coast Duration (INFERRED): ${m.boostDuration} s / ${m.coastDuration} s`,
+      `- Terminal Descent Rate (DERIVED): ${m.terminalDescentRate} m/s`,
+      ``,
+      `FINDINGS`
+    ];
+    currentAutopsy.findings.forEach((f, i) => {
+      lines.push(`${i + 1}. [${f.severity} | ${f.category}] ${f.title}`);
+      lines.push(`   ${f.classification}: ${f.observedFact}`);
+      (f.hypotheses || []).forEach(h => lines.push(`   HYPOTHESIS: ${h}`));
     });
+    const text = lines.join('\n');
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        setStatus('Plain-text autopsy summary copied to clipboard.', false);
+      }).catch(() => {
+        setStatus('Clipboard access denied by browser; use Export JSON instead.', true);
+      });
+    } else {
+      setStatus('Clipboard API unavailable in this context; use Export JSON instead.', true);
+    }
   }
 
-  function initFileDrop() {
-    const dropZone = document.getElementById('dropZone');
+  function initFileControls() {
     const fileInput = document.getElementById('fileInput');
+    const simFileInput = document.getElementById('simFileInput');
+    const dropZone = document.getElementById('dropZone');
+    const btnClearSim = document.getElementById('btnClearSim');
 
-    if (!dropZone || !fileInput) return;
-
-    dropZone.addEventListener('click', () => fileInput.click());
-
-    ['dragenter', 'dragover'].forEach(name => {
-      dropZone.addEventListener(name, (e) => {
-        e.preventDefault();
-        dropZone.classList.add('dragover');
+    if (fileInput) {
+      fileInput.addEventListener('change', e => {
+        if (e.target.files && e.target.files.length > 0) {
+          handleTelemetryFile(e.target.files[0]);
+          e.target.value = '';
+        }
       });
-    });
+    }
 
-    ['dragleave', 'drop'].forEach(name => {
-      dropZone.addEventListener(name, (e) => {
-        e.preventDefault();
-        dropZone.classList.remove('dragover');
+    if (simFileInput) {
+      simFileInput.addEventListener('change', e => {
+        if (e.target.files && e.target.files.length > 0) {
+          handleSimulationFile(e.target.files[0]);
+          e.target.value = '';
+        }
       });
-    });
+    }
 
-    dropZone.addEventListener('drop', (e) => {
-      const files = e.dataTransfer.files;
-      if (files.length > 0) handleFile(files[0]);
-    });
+    if (btnClearSim) {
+      btnClearSim.addEventListener('click', () => {
+        if (!currentFlight) return;
+        currentFlight.sim = null;
+        if (currentFlight.metadata) currentFlight.metadata.target_apogee_m = null;
+        setStatus('Reference simulation removed from current view.', false);
+        updateUI();
+      });
+    }
 
-    fileInput.addEventListener('change', (e) => {
-      if (e.target.files.length > 0) handleFile(e.target.files[0]);
-    });
+    if (dropZone) {
+      ['dragenter', 'dragover'].forEach(evName => {
+        dropZone.addEventListener(evName, e => {
+          e.preventDefault();
+          dropZone.classList.add('is-dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach(evName => {
+        dropZone.addEventListener(evName, e => {
+          e.preventDefault();
+          dropZone.classList.remove('is-dragover');
+        });
+      });
+      dropZone.addEventListener('drop', e => {
+        const files = e.dataTransfer ? e.dataTransfer.files : null;
+        if (files && files.length > 0) handleTelemetryFile(files[0]);
+      });
+    }
   }
 
-  function handleFile(file) {
+  function handleTelemetryFile(file) {
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = e => {
       try {
         const text = e.target.result;
-        if (file.name.endsWith('.json')) {
+        if (file.name.toLowerCase().endsWith('.json')) {
           const parsed = JSON.parse(text);
           const flight = parsed.flight || parsed;
-          if (flight && flight.actual) {
-            currentFlight = flight;
-            updateUI();
-            alert(`Loaded custom flight JSON '${flight.name || file.name}' with ${flight.actual.time_s.length} samples.`);
+          if (!flight || !flight.actual || !flight.actual.time_s) {
+            setStatus('JSON file does not contain a valid flight.actual.time_s array.', true);
+            return;
           }
-        } else if (file.name.endsWith('.csv')) {
-          parseTelemetryCsv(file.name, text);
+          currentFlight = flight;
+          currentHoverTime = null;
+          setStatus(`Loaded JSON dataset "${flight.name || file.name}" (${flight.actual.time_s.length} samples).`, false);
+          updateUI();
+        } else if (file.name.toLowerCase().endsWith('.csv')) {
+          const parsed = parseCsvStreams(text);
+          if (parsed.error) {
+            setStatus(parsed.error, true);
+            return;
+          }
+          currentFlight = {
+            id: `custom-${Date.now()}`,
+            name: `Imported Telemetry: ${file.name}`,
+            category: 'IMPORTED',
+            rocket: 'UNKNOWN',
+            motor: 'UNKNOWN',
+            description: `Client-side parsed telemetry from "${file.name}" (${parsed.time_s.length} samples${parsed.fromPressure ? ', altitude derived from barometric pressure via ISA 1976' : ''}).`,
+            metadata: {
+              dry_mass_kg: null,
+              liftoff_mass_kg: null,
+              length_m: null,
+              diameter_m: null,
+              target_apogee_m: null,
+              recovery: 'UNKNOWN'
+            },
+            actual: {
+              time_s: parsed.time_s,
+              altitude_baro_m: parsed.altitude_m,
+              altitude_gps_m: parsed.gps_altitude_m,
+              velocity_z_m_s: parsed.velocity_z_m_s,
+              accel_z_m_s2: parsed.accel_z_m_s2,
+              vel_provenance: parsed.velProvenance,
+              accel_provenance: parsed.accProvenance
+            },
+            sim: null
+          };
+          currentHoverTime = null;
+          setStatus(`Parsed "${file.name}" (${parsed.time_s.length} samples). Optionally load an OpenRocket CSV to compare against simulation.`, false);
+          updateUI();
         } else {
-          alert('Please upload a valid .csv (AltOS / OpenRocket / Generic) or .json file.');
+          setStatus('Unsupported file type. Select a .csv (AltOS, OpenRocket, or generic) or .json file.', true);
         }
       } catch (err) {
-        alert('Failed to parse file: ' + err.message);
+        setStatus(`Failed to read file: ${err.message}`, true);
       }
     };
     reader.readAsText(file);
   }
 
-  /**
-   * Browser-side CSV Telemetry Parser (AltOS, OpenRocket, and Generic CSVs)
-   */
-  function parseTelemetryCsv(fileName, csvText) {
-    const lines = csvText.trim().split(/\r?\n/);
-    if (lines.length < 5) {
-      alert('CSV file too short or empty.');
+  function handleSimulationFile(file) {
+    if (!currentFlight) {
+      setStatus('Load a flight telemetry dataset before attaching a reference simulation.', true);
       return;
     }
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        const parsed = parseCsvStreams(e.target.result);
+        if (parsed.error) {
+          setStatus(`Simulation CSV error: ${parsed.error}`, true);
+          return;
+        }
+        currentFlight.sim = {
+          time_s: parsed.time_s,
+          altitude_m: parsed.altitude_m,
+          altitude_baro_m: parsed.altitude_m,
+          velocity_z_m_s: parsed.velocity_z_m_s,
+          accel_z_m_s2: parsed.accel_z_m_s2
+        };
+        if (currentFlight.metadata) {
+          currentFlight.metadata.target_apogee_m = Math.round(Math.max(...parsed.altitude_m) * 10) / 10;
+        }
+        setStatus(`Attached reference simulation "${file.name}" (${parsed.time_s.length} samples).`, false);
+        updateUI();
+      } catch (err) {
+        setStatus(`Failed to parse simulation CSV: ${err.message}`, true);
+      }
+    };
+    reader.readAsText(file);
+  }
 
-    // Determine header row (skip OpenRocket comments starting with #)
-    let headerIdx = 0;
-    for (let i = 0; i < Math.min(25, lines.length); i++) {
-      const l = lines[i].toLowerCase();
-      if (l.includes('time') && (l.includes('alt') || l.includes('height') || l.includes('pressure'))) {
+  function parseCsvStreams(csvText) {
+    const lines = csvText.trim().split(/\r?\n/).filter(l => l.trim().length > 0);
+    if (lines.length < 4) {
+      return { error: 'CSV file contains too few rows.' };
+    }
+
+    let headerIdx = -1;
+    for (let i = 0; i < Math.min(40, lines.length); i++) {
+      const lower = lines[i].toLowerCase();
+      if (lower.includes('time') && (lower.includes('alt') || lower.includes('height') || lower.includes('pressure'))) {
         headerIdx = i;
         break;
       }
     }
+    if (headerIdx === -1) {
+      return { error: 'Could not find a header row containing Time and Altitude/Height/Pressure columns.' };
+    }
 
-    const rawHeaders = lines[headerIdx].split(',').map(h => h.replace(/^#/, '').trim().toLowerCase());
+    const rawHeaders = lines[headerIdx]
+      .replace(/^#/, '')
+      .split(',')
+      .map(h => h.trim().toLowerCase());
+
     const timeIdx = rawHeaders.findIndex(h => h.includes('time'));
-    const altIdx = rawHeaders.findIndex(h => h.includes('alt') || h.includes('height'));
-    const velIdx = rawHeaders.findIndex(h => h.includes('vel') || h.includes('speed'));
-    const accIdx = rawHeaders.findIndex(h => h.includes('acc') || h.includes('g_force'));
+    const altIdx = rawHeaders.findIndex(h => (h.includes('alt') || h.includes('height')) && !h.includes('gps'));
+    const gpsAltIdx = rawHeaders.findIndex(h => h.includes('gps') && (h.includes('alt') || h.includes('height')));
+    const pressIdx = rawHeaders.findIndex(h => h.includes('pressure') || h.includes('press'));
+    const velIdx = rawHeaders.findIndex(h => h.includes('vertical velocity') || h.includes('vel') || h.includes('speed'));
+    const accIdx = rawHeaders.findIndex(h => h.includes('vertical acceleration') || h.includes('accel_z') || h.includes('acc'));
 
-    if (timeIdx === -1 || altIdx === -1) {
-      alert('Could not locate required "Time" and "Altitude/Height" columns in CSV header.');
-      return;
+    if (timeIdx === -1 || (altIdx === -1 && pressIdx === -1)) {
+      return { error: 'Missing required Time and Altitude/Height or Pressure columns.' };
     }
 
     const times = [];
     const altitudes = [];
+    const gpsAlts = [];
+    const pressures = [];
     const velocities = [];
     const accelerations = [];
 
     for (let i = headerIdx + 1; i < lines.length; i++) {
-      const row = lines[i].split(',').map(s => parseFloat(s.trim()));
-      if (row.length > Math.max(timeIdx, altIdx) && !isNaN(row[timeIdx]) && !isNaN(row[altIdx])) {
-        times.push(row[timeIdx]);
-        altitudes.push(row[altIdx]);
-        velocities.push(velIdx !== -1 && !isNaN(row[velIdx]) ? row[velIdx] : 0);
-        accelerations.push(accIdx !== -1 && !isNaN(row[accIdx]) ? row[accIdx] : 0);
-      }
+      if (lines[i].trim().startsWith('#')) continue;
+      const cols = lines[i].split(',').map(s => parseFloat(s.trim()));
+      if (Number.isNaN(cols[timeIdx])) continue;
+
+      const altVal = altIdx !== -1 ? cols[altIdx] : NaN;
+      const pressVal = pressIdx !== -1 ? cols[pressIdx] : NaN;
+      if (Number.isNaN(altVal) && Number.isNaN(pressVal)) continue;
+
+      times.push(cols[timeIdx]);
+      altitudes.push(Number.isNaN(altVal) ? 0 : altVal);
+      pressures.push(Number.isNaN(pressVal) ? NaN : pressVal);
+      if (gpsAltIdx !== -1 && !Number.isNaN(cols[gpsAltIdx])) gpsAlts.push(cols[gpsAltIdx]);
+      velocities.push(velIdx !== -1 && !Number.isNaN(cols[velIdx]) ? cols[velIdx] : 0);
+      accelerations.push(accIdx !== -1 && !Number.isNaN(cols[accIdx]) ? cols[accIdx] : 0);
     }
 
-    // Derive velocity if missing
+    if (times.length < 3) {
+      return { error: 'Parsed fewer than 3 valid numeric rows from CSV.' };
+    }
+
+    let finalAlt = altitudes;
+    let fromPressure = false;
+    if (altIdx === -1 && pressIdx !== -1 && window.RFDPhysics) {
+      const validP = pressures.filter(p => !Number.isNaN(p) && p > 0);
+      const pRef = validP.length > 0 ? validP[0] : window.RFDPhysics.P0;
+      finalAlt = pressures.map(p => (Number.isNaN(p) ? 0 : Math.max(0, window.RFDPhysics.pressureToAltitude(p, pRef))));
+      fromPressure = true;
+    }
+
     let finalVel = velocities;
+    let velProvenance = 'MEASURED';
     if (velIdx === -1 || velocities.every(v => v === 0)) {
-      finalVel = window.RFDPhysics.deriveVelocity(times, altitudes, 7);
+      finalVel = window.RFDPhysics.deriveVelocity(times, finalAlt, 7);
+      velProvenance = 'DERIVED';
     }
 
-    // Derive acceleration if missing
     let finalAcc = accelerations;
+    let accProvenance = 'MEASURED';
     if (accIdx === -1 || accelerations.every(a => a === 0)) {
       finalAcc = window.RFDPhysics.deriveAcceleration(times, finalVel, 7);
+      accProvenance = 'DERIVED';
     }
 
-    currentFlight = {
-      id: `custom-${Date.now()}`,
-      name: `Custom Telemetry: ${fileName}`,
-      category: 'CUSTOM',
-      rocket: 'User Rocket',
-      motor: 'Unknown Motor',
-      description: `Parsed ${times.length} telemetry points from uploaded file '${fileName}'.`,
-      metadata: {
-        dry_mass_kg: null,
-        liftoff_mass_kg: null,
-        target_apogee_m: Math.max(...altitudes)
-      },
-      actual: {
-        time_s: times,
-        altitude_baro_m: altitudes,
-        altitude_gps_m: [],
-        velocity_z_m_s: finalVel,
-        accel_z_m_s2: finalAcc
-      },
-      sim: null
+    return {
+      time_s: times,
+      altitude_m: finalAlt,
+      gps_altitude_m: gpsAlts.length === times.length ? gpsAlts : [],
+      velocity_z_m_s: finalVel,
+      accel_z_m_s2: finalAcc,
+      velProvenance,
+      accProvenance,
+      fromPressure
     };
+  }
 
-    updateUI();
-    alert(`Successfully parsed and diagnosed '${fileName}' with ${times.length} samples!`);
+  function setText(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function debounce(fn, ms) {

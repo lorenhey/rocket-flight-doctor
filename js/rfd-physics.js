@@ -1,7 +1,8 @@
 /**
- * Rocket Flight Doctor (RFD) Physics Engine v2.0.0
+ * Rocket Flight Doctor (RFD) Physics Engine
  * Atmospheric, Kinematic & Aerodynamic Calculations
  * US Standard Atmosphere 1976 & Classical Flight Dynamics
+ * Dedicated to the public domain under CC0 1.0 Universal.
  */
 
 (function (root, factory) {
