@@ -1,3 +1,5 @@
+"""Registro de unidades SI mediante Pint / SI unit registry powered by Pint."""
+
 import pint
 
 # Initialize the global unit registry

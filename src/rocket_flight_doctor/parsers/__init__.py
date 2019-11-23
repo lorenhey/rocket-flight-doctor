@@ -1,3 +1,5 @@
+"""Selección automática de parser de telemetría / Automatic telemetry parser selection."""
+
 from pathlib import Path
 from .openrocket import OpenRocketParser
 from .altos import AltOSParser

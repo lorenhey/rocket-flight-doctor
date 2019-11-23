@@ -1,3 +1,5 @@
+"""Diferenciación numérica y suavizado Savitzky-Golay / Savitzky-Golay numerical differentiation and smoothing."""
+
 import numpy as np
 from scipy.signal import savgol_filter
 

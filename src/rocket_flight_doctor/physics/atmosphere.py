@@ -1,3 +1,5 @@
+"""Modelo de Atmósfera Estándar de EE. UU. 1976 y número de Mach / US Standard Atmosphere 1976 model and Mach number calculations."""
+
 import numpy as np
 
 # US Standard Atmosphere 1976 constants (Troposphere)

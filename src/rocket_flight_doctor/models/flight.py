@@ -1,3 +1,5 @@
+"""Modelos de datos de vuelo, eventos y hallazgos / Flight, event, and diagnostic finding data models."""
+
 import enum
 from typing import Dict, List, Optional, Any, Union
 from pydantic import BaseModel, Field, ConfigDict

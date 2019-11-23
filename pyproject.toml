@@ -1,7 +1,7 @@
 [project]
 name = "rocket-flight-doctor"
-version = "2.0.0"
-description = "Post-flight technical autopsy and telemetry discrepancy analysis for sport and high-power rocketry"
+version = "1.3.0"
+description = "Análisis post-vuelo de telemetría y comparación con simulaciones OpenRocket para cohetería deportiva / Post-flight telemetry analysis and OpenRocket simulation comparison for sport rocketry"
 readme = "README.md"
 license = { file = "LICENSE" }
 classifiers = [

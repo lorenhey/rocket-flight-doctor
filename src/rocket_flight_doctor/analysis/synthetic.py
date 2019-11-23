@@ -1,3 +1,5 @@
+"""Generación de vuelos sintéticos de demostración / Synthetic flight generation for demonstration and testing."""
+
 import pandas as pd
 import numpy as np
 

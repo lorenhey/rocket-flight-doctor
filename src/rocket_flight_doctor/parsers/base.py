@@ -1,3 +1,5 @@
+"""Clase base abstracta para parsers de telemetría / Abstract base class for telemetry parsers."""
+
 import abc
 import pandas as pd
 from pathlib import Path

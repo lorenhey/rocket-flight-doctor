@@ -1,3 +1,5 @@
+"""Detección de eventos de vuelo (despegue, fin de combustión y apogeo) / Flight event detection (liftoff, burnout, and apogee)."""
+
 import numpy as np
 import pandas as pd
 from typing import Optional, Tuple, Dict

@@ -1,3 +1,5 @@
+"""Esquemas Pandera para telemetría medida y trayectorias simuladas / Pandera schemas for measured telemetry and simulated trajectories."""
+
 import pandera as pa
 from pandera.typing import Series, DateTime
 
